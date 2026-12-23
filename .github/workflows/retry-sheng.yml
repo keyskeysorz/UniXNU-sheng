@@ -1,0 +1,23 @@
+name: Retry sheng
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/retry-sheng.yml]
+permissions:
+  actions: write
+concurrency: retry-sheng
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          r=repos/keyskeysorz/UniXNU-sheng/actions/runs/51255605176
+          for i in 1 2 3; do
+            gh api $r | jq -e '.conclusion=="failure" and .run_attempt<6 and (.head_sha|startswith("57c1065"))' || exit 0
+            gh api $r/jobs | jq -e 'any(.jobs[]; .name=="images" and .conclusion=="cancelled")' || exit 0
+            gh api -X POST $r/rerun
+            if [ $i != 3 ]; then sleep 1200; fi
+          done
