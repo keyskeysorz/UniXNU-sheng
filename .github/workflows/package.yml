@@ -50,6 +50,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: package-${{ github.ref }}-${{ inputs.os }}-${{ inputs.page_size }}
@@ -248,6 +249,22 @@ jobs:
             ${{ steps.refs.outputs.work_dir }}/runtime/inputs.json
           key: ${{ steps.seed-key.outputs.key }}-${{ inputs.os }}-${{ steps.refs.outputs.effective_page }}
 
+      - name: Verify and recover original installation seed (no re-upload)
+        if: steps.refs.outputs.uses_seed == 'true'
+        env:
+          WORK_DIR: ${{ steps.refs.outputs.work_dir }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          archive="$RUNNER_TEMP/original-seed.zip"
+          trap 'rm -f "$archive"' EXIT
+          curl -fsSL --proto '=https' -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/keyskeysorz/UniXNU-sheng/actions/artifacts/17757811932/zip" -o "$archive"
+          echo "c05fd34b6d5229ec7d2ca5f27f22c1ac378fdbf72454dcfb9e809f0e993b4218  $archive" | shasum -a 256 -c -
+          mkdir -p "$WORK_DIR/runtime"
+          unzip -oq "$archive" data.dbr inputs.json -d "$WORK_DIR/runtime"
+          test -s "$WORK_DIR/runtime/data.dbr"
+
       - name: prepare preserved Data seed
         if: steps.refs.outputs.uses_seed == 'true'
         env:
@@ -305,24 +322,6 @@ jobs:
             args+=(--init-data)
           fi
           scripts/package.sh "${args[@]}"
-
-      - uses: actions/cache/save@v4
-        if: always() && steps.refs.outputs.uses_seed == 'true' && steps.data-cache.outputs.cache-hit != 'true' && hashFiles(format('{0}/runtime/data.dbr', steps.refs.outputs.work_dir)) != ''
-        with:
-          path: |
-            ${{ steps.refs.outputs.work_dir }}/runtime/data.dbr
-            ${{ steps.refs.outputs.work_dir }}/runtime/inputs.json
-          key: ${{ steps.seed-key.outputs.key }}-${{ inputs.os }}-${{ steps.refs.outputs.effective_page }}
-
-      - name: installation seed backup
-        if: always() && steps.refs.outputs.uses_seed == 'true' && hashFiles(format('{0}/runtime/data.dbr', steps.refs.outputs.work_dir)) != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: installation-seed-${{ inputs.os }}-${{ steps.refs.outputs.effective_page }}
-          retention-days: 1
-          path: |
-            ${{ steps.refs.outputs.work_dir }}/runtime/data.dbr
-            ${{ steps.refs.outputs.work_dir }}/runtime/inputs.json
 
       - name: images
         uses: actions/upload-artifact@v4
