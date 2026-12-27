@@ -1,0 +1,143 @@
+name: sheng 8GB macOS 27.3 display link test
+on:
+  push:
+    branches: [build-v101-8gb-display-test]
+    paths:
+      - '.github/workflows/display-8gb.yml'
+      - 'ci/display-v101.patch'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    if: github.repository == 'keyskeysorz/UniXNU-sheng'
+    runs-on: macos-26
+    timeout-minutes: 100
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: recipe
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: device
+          ref: 9214e84fac52828652912210aa9cd185063a399b
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          repository: UniXNU/UniXNU
+          ref: e839161d2405ef2fcb4bea26ba72e6203aabc1bf
+          path: UniXNU
+          submodules: recursive
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          repository: UniXNU/NativeMetal
+          ref: 6e484f522ef620d1fa93a58a32f3f27ea054b43e
+          path: NativeMetal
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          repository: UniXNU/uefi-sheng
+          ref: f8cd5789f33614fabee0901fbb512b050efbaa58
+          path: uefi-sheng
+          submodules: false
+
+      - name: select Xcode
+        run: |
+          XCODE_DEV=""
+          if [ -d "/Applications/Xcode_26.6.app/Contents/Developer" ]; then
+            XCODE_DEV="/Applications/Xcode_26.6.app/Contents/Developer"
+          else
+            LATEST_26=$(ls -d /Applications/Xcode_26.*.app 2>/dev/null | sort -V | tail -n 1 || true)
+            if [ -n "$LATEST_26" ] && [ -d "$LATEST_26/Contents/Developer" ]; then
+              XCODE_DEV="$LATEST_26/Contents/Developer"
+            elif [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
+              XCODE_DEV="/Applications/Xcode.app/Contents/Developer"
+            fi
+          fi
+          [ -n "$XCODE_DEV" ] || { echo "No usable Xcode installation found under /Applications" >&2; exit 1; }
+          echo "DEVELOPER_DIR=$XCODE_DEV" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$XCODE_DEV" xcodebuild -version
+          DEVELOPER_DIR="$XCODE_DEV" xcrun --sdk iphoneos --show-sdk-version
+
+      - name: tools
+        run: |
+          brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup blacktop/tap/ipsw unifdef zstd openssl@3 glslang
+          LLVM_PREFIX=$(brew --prefix llvm)
+          LLD_PREFIX=$(brew --prefix lld)
+          BISON_PREFIX=$(brew --prefix bison)
+          # Keep Homebrew llvm OFF PATH so Xcode clang compiles XNU/macOS cleanly.
+          {
+            echo "$HOME/.cargo/bin"
+            echo "$BISON_PREFIX/bin"
+          } >> "$GITHUB_PATH"
+          TOOLCHAIN_DIR="$(pwd)/uefi-toolchain"
+          mkdir -p "$TOOLCHAIN_DIR"
+          for name in clang llvm-lib llvm-rc llvm-nm llvm-objcopy; do
+            ln -sf "$LLVM_PREFIX/bin/$name" "$TOOLCHAIN_DIR/$name"
+          done
+          ln -sf "$LLD_PREFIX/bin/lld-link" "$TOOLCHAIN_DIR/lld-link"
+          echo "CLANG_BIN=$TOOLCHAIN_DIR/" >> "$GITHUB_ENV"
+          echo "NATIVE_METAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
+          echo "UNIXNU_NATIVEMETAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
+
+          RUST_CHANNEL="stable"
+          if [ -f "NativeMetal/rust-toolchain.toml" ]; then
+            PARSED=$(python3 - <<'PY'
+          import tomllib
+          from pathlib import Path
+          tc = tomllib.loads(Path('NativeMetal/rust-toolchain.toml').read_text()).get('toolchain', {})
+          print(tc.get('channel', 'stable'))
+          PY
+            )
+            [ -n "$PARSED" ] && RUST_CHANNEL="$PARSED"
+          fi
+          rustup toolchain install "$RUST_CHANNEL" --profile minimal --component rust-src
+          rustup default "$RUST_CHANNEL"
+
+          # Fail fast, naming the tool, before building.
+          ok=1
+          for t in clang xcodebuild make git ninja cmake dtc fdtget fdtput aea compression_tool \
+                   mformat mcopy ipsw unifdef zstd; do
+            command -v "$t" >/dev/null || { echo "missing tool: $t"; ok=0; }
+          done
+          for t in lld-link llvm-lib llvm-rc llvm-nm llvm-objcopy; do
+            [ -x "$TOOLCHAIN_DIR/$t" ] || { echo "missing LLVM tool: $t"; ok=0; }
+          done
+          [ "$ok" = 1 ]
+
+      - name: Verify and apply optional display hook patch
+        run: |
+          cd UniXNU/drivers/GopFramebuffer
+          test "$(git rev-parse HEAD)" = 526b52c107b3ed530683c0ae14dde0e400f4d24b
+          git apply --check "$GITHUB_WORKSPACE/recipe/ci/display-v101.patch"
+          git apply "$GITHUB_WORKSPACE/recipe/ci/display-v101.patch"
+          git diff --check
+          git hash-object NativeLegacyDisplay.cpp
+      - name: Compile 8 GB test image with public lab defaults
+        working-directory: device
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          UNIXNU_UNIQUE_CHIP_ID: '00000001'
+          UNIXNU_LAB_PASSWORD: 'password'
+          UNIXNU_DATA_GIB: '210'
+        run: |
+          scripts/package.sh --os macos --page-size 16k --ram 8gb --gpu-backend native --unixnu ../UniXNU --uefi ../uefi-sheng --init-data
+          cd ../UniXNU/drivers/GopFramebuffer
+          git apply --reverse --check "$GITHUB_WORKSPACE/recipe/ci/display-v101.patch"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: experimental-sheng-v101-macos-16k-8gb
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/boot/boot-8gb.img
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/boot/boot.img
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/payload/payload.img
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/kernel/kernel.macho
+            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/package.manifest.json

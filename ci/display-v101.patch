@@ -1,0 +1,94 @@
+--- a/NativeLegacyDisplay.cpp
++++ b/NativeLegacyDisplay.cpp
+@@ -347,7 +347,7 @@
+ extern "C" volatile uint32_t sheng_system_sleeping __attribute__((weak_import));
+ static bool gPanelBlanked=false;
+ extern "C" void sheng_display_standby_notify(bool off) __attribute__((weak_import));
+-extern "C" bool sheng_display_standby_mmio_ready(void) __attribute__((weak_import));
++static constexpr bool (*shengOptionalMmioReady)(void) = nullptr;
+ extern "C" bool sheng_display_standby_wait_awake(void) __attribute__((weak_import));
+ // The swap lifecycle: native_legacy_ring holds the newest native_legacy_ring_cap events (allocated at start: a static array of this size no longer fits the kernel's data segment), {[0] microseconds since boot (64 bit), [1] event << 56 | slot + 1 << 48 |
+ // swaps validated and not retired << 40 | GPU fences outstanding << 24 | the request's tag (24 bits)}. Events: 1 swap validated, 2 fence wait
+@@ -1470,7 +1470,7 @@
+             bool physOff=false;
+             { StandbySpinGuard guard(gBlankIntentLock); physOff=gPhysicalStandbyOff || gStandbyEntryPending || gBlankIntentStandbyOff; }
+             const bool startReady=!panelPowerOff && !standbyRequested && !systemSleepingNow() && !physOff &&
+-                                  (!&sheng_display_standby_mmio_ready || sheng_display_standby_mmio_ready());
++                                  (!shengOptionalMmioReady || shengOptionalMmioReady());
+             uint32_t w=0,h=0;getDisplayDimensions(&w,&h);
+             if(startReady && ops->start && ops->start(ops->context,w,h,vsyncHz?vsyncHz:native_legacy_refresh_hz())) {
+                 backendActive=true;
+@@ -1559,7 +1559,7 @@
+         bool physOff=false;
+         { StandbySpinGuard guard(gBlankIntentLock); physOff=gPhysicalStandbyOff || gStandbyEntryPending || gBlankIntentStandbyOff; }
+         if(systemSleepingNow() || physOff)displayAwakeConfirmed=false;
+-        else if(&sheng_display_standby_mmio_ready)displayAwakeConfirmed=displayMmioReady();
++        else if(shengOptionalMmioReady)displayAwakeConfirmed=displayMmioReady();
+         native_legacy_e1_stats[0]=gopSurfaceFence?1ull:0ull;
+         directOn=true;
+         __atomic_store_n(&gDirectDisplay,this,__ATOMIC_RELEASE);
+@@ -3222,7 +3222,7 @@
+         const bool slept=systemSleepingNow();
+         sheng_display_standby_notify(false);
+         const bool notifiedReady=!slept && !&sheng_display_standby_wait_awake &&
+-            (!&sheng_display_standby_mmio_ready || sheng_display_standby_mmio_ready());
++            (!shengOptionalMmioReady || shengOptionalMmioReady());
+         StandbySpinGuard guard(gBlankIntentLock);
+         if(!ownsBlankIntentLocked() || gStandbyEntryPending || gBlankIntentStandbyOff)return;
+         if(notifiedReady && !systemSleepingNow())gPhysicalStandbyOff=false;
+@@ -3399,8 +3399,8 @@
+                 return false;
+             }
+         }
+-        if(&sheng_display_standby_mmio_ready) {
+-            displayAwakeConfirmed=sheng_display_standby_mmio_ready();
++        if(shengOptionalMmioReady) {
++            displayAwakeConfirmed=shengOptionalMmioReady();
+             return displayAwakeConfirmed;
+         }
+         return !panelPowerOff && !standbyRequested && displayAwakeConfirmed;
+@@ -3409,7 +3409,7 @@
+     WakeStatus waitDisplayAwake() {
+         if(!&sheng_display_standby_wait_awake) {
+             if(panelPowerOff || systemSleepingNow())return WakeStatus::Failed;
+-            if(&sheng_display_standby_mmio_ready && !&sheng_display_standby_notify) {
++            if(shengOptionalMmioReady && !&sheng_display_standby_notify) {
+                 const bool ready=displayMmioReady();
+                 if(ready)standbyRequested=false;
+                 return ready?WakeStatus::Ready:WakeStatus::Failed;
+@@ -3442,7 +3442,7 @@
+                 bool wokeOk=false;
+                 if(authorized && !stillSleeping) {
+                     if(needWake)notifyWakeLocked();
+-                    wokeOk=displayMmioReady() || (!&sheng_display_standby_mmio_ready &&
++                    wokeOk=displayMmioReady() || (!shengOptionalMmioReady &&
+                         isBlankIntentAuthorized() && !systemSleepingNow() &&
+                         !__atomic_load_n(&notifyOnlyWakePending,__ATOMIC_ACQUIRE));
+                 }
+@@ -3461,7 +3461,7 @@
+         // Fast path: already confirmed awake, authorized, not sleeping, no standby flags,
+         // and non-blocking MMIO readiness (when linked) confirms hardware is awake.
+         if(!panelPowerOff && !standbyRequested && displayAwakeConfirmed && !systemSleepingNow() &&
+-           (!&sheng_display_standby_mmio_ready || sheng_display_standby_mmio_ready())) {
++           (!shengOptionalMmioReady || shengOptionalMmioReady())) {
+             bool readyNow=false;
+             {
+                 StandbySpinGuard guard(gBlankIntentLock);
+@@ -3568,7 +3568,7 @@
+                 gStandbyEntryPending=false;
+                 // Preserve gPhysicalStandbyOff across singleton turnover until an explicit wake succeeds (M2).
+                 displayAwakeConfirmed=!gPhysicalStandbyOff && !systemSleepingNow() &&
+-                    (!&sheng_display_standby_mmio_ready || sheng_display_standby_mmio_ready());
++                    (!shengOptionalMmioReady || shengOptionalMmioReady());
+                 __atomic_store_n(&lifecycleState,kLifeStarting,__ATOMIC_RELEASE);
+             }
+         }
+@@ -4273,7 +4273,7 @@
+             if(isOwner && !blanked) {
+                 standbyRequested=false;
+                 notifyWakeLocked();
+-                if(&sheng_display_standby_mmio_ready &&
++                if(shengOptionalMmioReady &&
+                    (!&sheng_display_standby_wait_awake || !__atomic_load_n(&notifyOnlyWakePending,__ATOMIC_ACQUIRE))) {
+                     (void)displayMmioReady();
+                 } else if(!systemSleepingNow()) {
