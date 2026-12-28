@@ -46,6 +46,20 @@ jobs:
           path: uefi-sheng
           submodules: false
 
+      - name: Apply pinned Ath12kWifi PR 24 and run driver checks
+        working-directory: device
+        run: |
+          set -eu
+          test "$(git -C drivers/Ath12kWifi rev-parse HEAD)" = "aa9a1b024ffb5ca782fda6a4f43c23e32f5383af"
+          git -C drivers/Ath12kWifi apply --check ../../scripts/lab-ath12k-24.patch
+          git -C drivers/Ath12kWifi apply ../../scripts/lab-ath12k-24.patch
+          git -C drivers/Ath12kWifi diff --check
+          python3 scripts/check-battery-host.py
+          python3 scripts/check-charge-thermal-host.py
+          python3 scripts/check-wifi-link-host.py
+          python3 scripts/check-wifi-association.py
+          python3 scripts/check-log-formats.py
+
       - name: select Xcode
         run: |
           XCODE_DEV=""
