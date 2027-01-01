@@ -1,11 +1,11 @@
 # 小米平板 6S Pro · 8 GB macOS 单系统构建
 
-基于 [UniXNU-sheng v1.0.2](https://github.com/UniXNU/UniXNU-sheng/tree/4cc1f37b9bced1ab70f0079b0ad212f45c7523c2) 的个人构建分支。保留上游作者、许可证及其他目标源码。自定义任务只针对 sheng 8 GB + 256 GB，macOS 27.3（26C5035r），16 KiB 页，210 GiB Data，NativeMetal。将 macOS 启动菜单从 1 秒延长至 5 秒，保留初始化二次确认。未改充电策略或账号机制。
+基于 [UniXNU-sheng v1.0.2](https://github.com/UniXNU/UniXNU-sheng/tree/4cc1f37b9bced1ab70f0079b0ad212f45c7523c2) 的个人构建分支。保留上游作者、许可证及其他目标源码。自定义任务只针对 sheng 8 GB + 256 GB，macOS 27.3（26C5035r），16 KiB 页，210 GiB Data，NativeMetal。将 macOS 启动菜单从 1 秒延长至 5 秒，保留初始化二次确认。集成睡眠充电切换及 802.1X 网络认证补丁，尚未完成真机验证。未改 Apple 账户机制。
 
 ## 构建与验收
 
 1. 在 [macos-8gb-v102](https://github.com/keyskeysorz/UniXNU-sheng/tree/macos-8gb-v102) 分支修改板级配置、驱动、构建脚本或 [专用工作流](.github/workflows/sheng-8gb.yml) 并推送。只修改文档不会触发编译。同一提交可从 [Actions](https://github.com/keyskeysorz/UniXNU-sheng/actions/workflows/sheng-8gb.yml) 的运行详情重跑。
-2. macOS 26 编译机检出本次提交及固定版本的 UniXNU、NativeMetal 和 UEFI。命令见工作流的 Compile 步骤。工作流仅在本 fork 运行，使用公开测试配置，无需上传私人凭据。
+2. macOS 15 ARM 编译机使用 Xcode 26 和 Python 3.12，检出本次提交及固定版本的 UniXNU、NativeMetal 和 UEFI。命令见工作流的 Compile 步骤。工作流仅在本 fork 运行，使用公开测试配置，无需上传私人凭据。
 3. 成功后从运行页下载 sheng-macos-27-3-16k-8gb，保留 7 天。在解压目录运行 `shasum -a 256 -c SHA256SUMS`。检查 package.manifest.json 的设备、提交、系统和普通启动参数。
 4. 产物是独立测试用引导、载荷、内核和新安装种子，不含完整 userdata-root.img。不要用新种子替换已安装系统的种子，不要用于保存个人资料。日常选择 Boot。Initialize 会清空 Data。构建成功不能代替真机验证。
 

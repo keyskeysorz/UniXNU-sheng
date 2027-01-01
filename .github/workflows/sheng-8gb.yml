@@ -15,7 +15,7 @@ permissions:
 jobs:
   package:
     if: github.repository == 'keyskeysorz/UniXNU-sheng'
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 180
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
@@ -46,6 +46,9 @@ jobs:
           path: uefi-sheng
           submodules: false
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Apply pinned Ath12kWifi PR 24 and run driver checks
         working-directory: device
         run: |
